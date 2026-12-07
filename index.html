@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Laboratorio virtual de figuras de corrosión</title>
+<meta name="claude:search" content="Simulador teórico del ataque químico en una cara {100} de NaCl. Se elige la fuerza del golpe, el reactivo y el objetivo del microscopio; el modelo calcula las dislocaciones (ley de Schmid y Orowan), las velocidades de disolución (Cabrera–Levine) y el crecimiento de las figuras de corrosión. Muestra el campo del microscopio, el conteo con fusiones y la curva N(t) en tiempo real, e incluye un protocolo que repite paso a paso el método de una práctica de laboratorio de ataque químico.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: instrumento de laboratorio, sobrio y preciso.
+   IDEA: la platina de un microscopio: el campo circular es el centro de todo.
+   PICTURE: el campo del microscopio con figuras que crecen, calculadas por el modelo.
+   COLOUR and TYPE: blanco/grafito, campo color sal iluminada, verde = detectada, naranja = fusionada. IBM Plex Sans.
+   LAYOUT: controles | campo | mediciones; debajo, la cadena teórica con valores vivos. */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#13171b);--panel:light-dark(#f2f4f6,#1b2026);--ink:light-dark(#14181c,#e9edf1);--mute:light-dark(#5b6670,#9aa6b1);--line:light-dark(#d8dde2,#2c333b);--acc:light-dark(#1d5fd1,#7fb0ff);--ok:#1f9d55;--mrg:#e8711a}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "IBM Plex Sans",system-ui,sans-serif;overflow-x:clip}
+h1{font-size:clamp(24px,3.2vw,34px);line-height:1.08;margin:0;font-weight:600;text-wrap:balance}
+h2{font-size:15px;margin:0 0 8px;font-weight:600}
+.num{font-variant-numeric:tabular-nums;white-space:nowrap}
+button,select,input{font:inherit;color:inherit}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+header{padding:20px max(3vw,16px) 12px;display:flex;flex-wrap:wrap;gap:8px 24px;align-items:end;justify-content:space-between;border-bottom:1px solid var(--line)}
+header p{margin:4px 0 0;color:var(--mute);max-width:70ch}
+.bar{display:flex;gap:8px;flex-wrap:wrap}
+.btn{min-height:44px;padding:0 16px;border-radius:8px;border:1px solid var(--line);background:var(--panel);cursor:pointer;font-weight:500}
+.btn.pri{background:var(--acc);border-color:var(--acc);color:#fff}
+.btn:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.tclock{font-size:22px;font-weight:600}
+</style>
+<header>
+  <div>
+    <h1>Laboratorio virtual de figuras de corrosión</h1>
+    <p>Experimento teórico sobre una cara {100} de NaCl: el golpe crea dislocaciones, el reactivo las revela y el microscopio decide cuáles se pueden contar. Nada se ajusta a datos experimentales.</p>
+  </div>
+  <div class="bar" role="group" aria-label="Ataque">
+    <span class="tclock num" id="clock" aria-live="polite">t = 0 s</span>
+    <button class="btn pri" id="dip">Sumergir 5 s</button>
+    <button class="btn" id="play">Ataque continuo</button>
+    <button class="btn" id="reset">Reiniciar ataque</button>
+    <button class="btn" id="newc">Nuevo cristal</button>
+    <button class="btn" id="protoBtn">Repetir la práctica</button>
+  </div>
+</header>
+
+<style>
+main{display:grid;grid-template-columns:280px minmax(0,1fr) 320px;gap:16px;padding:16px max(3vw,16px)}
+@media(max-width:1100px){main{grid-template-columns:260px minmax(0,1fr)}#right{grid-column:1/-1;display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px}}
+@media(max-width:720px){main{grid-template-columns:minmax(0,1fr)}#stage{order:-1}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px}
+fieldset{border:0;margin:0 0 14px;padding:0}
+legend{font-weight:600;margin-bottom:6px}
+.ctl{display:grid;grid-template-columns:1fr auto;gap:0 8px;margin:8px 0}
+.ctl label{font-size:13px;color:var(--mute)}
+.ctl output{font-size:13px;font-weight:500}
+.ctl input[type=range]{grid-column:1/-1;width:100%;height:28px;accent-color:var(--acc)}
+select{width:100%;min-height:40px;border-radius:8px;border:1px solid var(--line);background:var(--bg);padding:0 8px;font-size:16px}
+.hint{font-size:12.5px;color:var(--mute);margin:4px 0 0}
+</style>
+<main>
+<aside id="left" class="card" aria-label="Parámetros">
+  <fieldset><legend>Golpe (dislocaciones)</legend>
+    <div class="ctl"><label for="F">Fuerza del golpe F</label><output id="oF" class="num"></output><input type="range" id="F" min="0" max="20" step="0.5" value="5"></div>
+    <div class="ctl"><label for="ac">Radio de contacto a<sub>c</sub></label><output id="oac" class="num"></output><input type="range" id="ac" min="10" max="200" step="5" value="50"></div>
+    <div class="ctl"><label for="tauc">τ<sub>CRSS</sub> del NaCl</label><output id="otauc" class="num"></output><input type="range" id="tauc" min="0.2" max="5" step="0.1" value="1"></div>
+    <div class="ctl"><label for="theta">Endurecimiento θ</label><output id="otheta" class="num"></output><input type="range" id="theta" min="10" max="200" step="5" value="50"></div>
+    <div class="ctl"><label for="xbar">Recorrido medio x̄</label><output id="oxbar" class="num"></output><input type="range" id="xbar" min="0.5" max="10" step="0.5" value="2"></div>
+    <div class="ctl"><label for="rbg">Densidad de crecimiento ρ<sub>fondo</sub></label><output id="orbg" class="num"></output><input type="range" id="rbg" min="2" max="6" step="0.1" value="4"></div>
+  </fieldset>
+  <fieldset><legend>Reactivo (disolución)</legend>
+    <div class="ctl"><label for="sig">Subsaturación σ</label><output id="osig" class="num"></output><input type="range" id="sig" min="0.05" max="3" step="0.05" value="1"></div>
+    <div class="ctl"><label for="gam">Energía de escalón γ</label><output id="ogam" class="num"></output><input type="range" id="gam" min="0.01" max="0.15" step="0.005" value="0.05"></div>
+    <div class="ctl"><label for="kl">Coef. de escalón βΩc<sub>eq</sub></label><output id="okl" class="num"></output><input type="range" id="kl" min="0.05" max="3" step="0.05" value="0.5"></div>
+    <div class="ctl"><label for="j0">Prefactor de nucleación J<sub>0</sub></label><output id="oj0" class="num"></output><input type="range" id="j0" min="16" max="24" step="0.1" value="20.7"></div>
+    <div class="ctl"><label for="tind">Tiempo de inducción máx.</label><output id="otind" class="num"></output><input type="range" id="tind" min="0" max="10" step="0.5" value="2"></div>
+  </fieldset>
+  <fieldset><legend>Microscopio y paso</legend>
+    <label class="hint" for="obj">Objetivo</label>
+    <select id="obj"><option value="4">4× (NA 0.10)</option><option value="10" selected>10× (NA 0.25)</option><option value="40">40× (NA 0.65)</option></select>
+    <div class="ctl"><label for="dt">Duración de cada inmersión</label><output id="odt" class="num"></output><input type="range" id="dt" min="1" max="10" step="1" value="5"></div>
+    <p class="hint">Los valores por defecto son órdenes de magnitud ilustrativos; cámbialos y observa qué predice el modelo.</p>
+  </fieldset>
+</aside>
+
+<style>
+#stage{display:grid;gap:12px;align-content:start}
+.fieldwrap{position:relative;width:100%;max-width:680px;aspect-ratio:1;margin:0 auto;border-radius:50%;background:#0d0f11;box-shadow:0 0 0 10px light-dark(#2a2f35,#0a0c0e),0 10px 30px rgba(0,0,0,.25)}
+.fieldwrap canvas{position:absolute;inset:0;width:100%;height:100%;border-radius:50%}
+.toggles{display:flex;flex-wrap:wrap;gap:6px 16px;justify-content:center;font-size:14px}
+.toggles label{display:flex;gap:6px;align-items:center;min-height:36px;cursor:pointer}
+.key{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:-1px}
+#warn{color:var(--mrg);text-align:center;font-size:14px;min-height:1.5em;margin:0}
+</style>
+<section id="stage" aria-label="Campo del microscopio">
+  <div class="fieldwrap"><canvas id="fld" aria-label="Campo del microscopio con figuras de corrosión simuladas"></canvas></div>
+  <div class="toggles">
+    <label><input type="checkbox" id="tTruth"> Mostrar todas las dislocaciones</label>
+    <label><input type="checkbox" id="tCount" checked> Marcar conteo <span class="key" style="background:var(--ok)"></span> aisladas <span class="key" style="background:var(--mrg)"></span> fusionadas</label>
+  </div>
+  <p id="warn" role="status"></p>
+</section>
+
+<style>
+#right{display:grid;gap:16px;align-content:start}
+.kpis{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.kpi b{display:block;font-size:24px;line-height:1.1;font-weight:600}
+.kpi span{font-size:12.5px;color:var(--mute)}
+.fig{position:relative;height:220px}.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+#mini{width:100%;aspect-ratio:1;display:block;border-radius:8px;cursor:crosshair;background:var(--bg);border:1px solid var(--line)}
+</style>
+<aside id="right" aria-label="Mediciones">
+  <div class="card">
+    <h2>Mediciones en el campo</h2>
+    <div class="kpis">
+      <div class="kpi"><b class="num" id="kN">0</b><span>figuras contadas N<sub>obs</sub> (±√N)</span></div>
+      <div class="kpi"><b class="num" id="kR">0</b><span>dislocaciones reales en el campo</span></div>
+      <div class="kpi"><b class="num" id="kE">0 %</b><span>eficiencia de detección</span></div>
+      <div class="kpi"><b class="num" id="kRho">0</b><span>ρ estimada = N<sub>obs</sub>/A<sub>campo</sub> (cm⁻²)</span></div>
+    </div>
+  </div>
+  <div class="card">
+    <h2 id="chTitle">Conteo frente a tiempo de ataque</h2>
+    <div class="fig"><svg id="chart" role="img" aria-label="N observadas y reales frente al tiempo"></svg></div>
+    <p class="hint"><span class="key" style="background:var(--acc)"></span> N<sub>obs</sub> simulada ±√N · <span class="key" style="background:var(--mute)"></span> N real (guiones) · línea fina: aproximación analítica de figuras aisladas</p>
+  </div>
+  <div class="card">
+    <h2>Cristal (10 × 10 mm) — toca para mover el campo</h2>
+    <canvas id="mini" aria-label="Mapa del cristal con la roseta del golpe y la posición del campo"></canvas>
+    <p class="hint" id="miniTxt"></p>
+  </div>
+</aside>
+</main>
+
+<style>
+.proto{padding:0 max(3vw,16px) 8px}
+.pgrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:16px;margin-top:10px}
+@media(max-width:900px){.pgrid{grid-template-columns:minmax(0,1fr)}}
+.proto ol{margin:6px 0 0;padding-left:20px;font-size:14px}
+.prow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
+.prow select{width:auto;max-width:100%}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:13.5px}
+th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th{font-weight:600;color:var(--mute);font-size:12.5px}
+th:first-child,td:first-child,th:nth-child(2),td:nth-child(2){text-align:left}
+tr.s2 td{background:light-dark(#f7f8fa,#171b20)}
+</style>
+<section class="proto" id="protoSec" aria-label="Protocolo de la práctica">
+  <div class="card">
+    <h2 style="font-size:18px">Protocolo de la práctica de laboratorio (método, no resultados)</h2>
+    <p class="hint" style="font-size:14px;margin:0">Repite los pasos de la práctica de ataque químico con el modelo teórico. Los conteos que aparecen son predicciones del simulador; no se usan ni se ajustan datos experimentales.</p>
+    <ol>
+      <li>Golpe seco para exfoliar el cristal (aquí: F = 5 N, a<sub>c</sub> = 50 µm; en la práctica no se midió la fuerza).</li>
+      <li>Inmersión de 5 s en la solución de HgCl₂ saturada en etanol; la piridina detiene el ataque; se seca y se fotografía.</li>
+      <li>Repetir hasta 30 s acumulados sobre la misma muestra (6 fotos).</li>
+      <li>Cambiar a una muestra nueva sin atacar y completar las mediciones de 35, 40 y 45 s.</li>
+      <li>Contar figuras en cada foto y calcular ρ con el área real del campo y con la fórmula usada en la práctica (M = 40, A = 0.475 cm²).</li>
+    </ol>
+    <div class="prow">
+      <label for="pOpt" class="hint" style="margin:0">La muestra nueva se interpreta como:</label>
+      <select id="pOpt"><option value="A">ataque de 5 s por paso desde cero (35, 40, 45 = pasos 7–9)</option><option value="B">ataque inicial de 35 s y luego +5 s, +5 s</option></select>
+      <label for="pZone" class="hint" style="margin:0">Zona fotografiada:</label>
+      <select id="pZone"><option value="1200">cerca del golpe (1.2 mm)</option><option value="3000">lejos del golpe (3 mm)</option></select>
+      <button class="btn pri" id="pRun">Ejecutar protocolo</button>
+    </div>
+    <p class="hint" id="pStatus" role="status">Objetivo 4× (aumento total 40× con ocular 10×).</p>
+    <div class="pgrid">
+      <div class="fig" style="height:260px"><svg id="pChart" role="img" aria-label="Figuras contadas en cada foto del protocolo"></svg></div>
+      <div class="scroll"><table id="pTab"><thead><tr><th>Foto (t etiqueta)</th><th>Muestra</th><th>t en la muestra</th><th>N<sub>obs</sub> ± √N</th><th>N real</th><th>Eficiencia</th><th>ρ̂ = N/A<sub>campo</sub> (cm⁻²)</th><th>ρ con A<sub>cristal</sub> (cm⁻²)</th></tr></thead><tbody></tbody></table></div>
+    </div>
+    <p class="hint">Supuestos que la práctica no especifica: fuerza del golpe, zona fotografiada, aumento total (se toma 40× = objetivo 4× con ocular 10×) y cómo se atacó la muestra nueva. La columna «ρ con A<sub>cristal</sub>» aplica la fórmula de la práctica, que usa el área del cristal en lugar del área del campo, a los conteos simulados.</p>
+  </div>
+</section>
+
+<style>
+.theory{padding:8px max(3vw,16px) 32px}
+.chain{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:16px}
+.chain .card p{margin:6px 0;font-size:14px}
+.eq{font-family:"Cambria Math","STIX Two Math",Georgia,serif;font-size:15px;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:6px 8px;margin:6px 0;overflow-x:auto;white-space:nowrap}
+.val{color:var(--acc);font-weight:600}
+</style>
+<section class="theory" aria-label="Cadena teórica">
+  <h2 style="font-size:20px;margin:8px 0 12px">Cadena teórica con los valores actuales</h2>
+  <div class="chain">
+    <div class="card"><h2>1. Golpe → esfuerzo (Hertz + Schmid)</h2>
+      <div class="eq">p₀ = 3F / (2π a<sub>c</sub>²),  τ(r) = 0.31 p₀ (a<sub>c</sub>/r)²</div>
+      <p>p₀ = <span class="val num" id="vp0"></span>, τ₀ = <span class="val num" id="vt0"></span></p>
+      <p>Zona plástica (τ ≥ τ<sub>CRSS</sub>): R<sub>p</sub> = <span class="val num" id="vRp"></span></p>
+      <p class="hint">Desliza en los sistemas {110}⟨1̄10⟩; hileras ⟨100⟩ = tornillo, ⟨110⟩ = borde.</p></div>
+    <div class="card"><h2>2. Deformación → densidad (Orowan)</h2>
+      <div class="eq">γ<sub>p</sub> = (τ − τ<sub>CRSS</sub>)/θ,  ρ = γ<sub>p</sub> / (b x̄)</div>
+      <p>ρ en el centro del campo: <span class="val num" id="vrho"></span></p>
+      <p>Separación media 1/√ρ: <span class="val num" id="vsep"></span></p></div>
+    <div class="card"><h2>3. Umbral de revelado (Cabrera–Levine)</h2>
+      <div class="eq">Δg<sub>c</sub> = πγ² / (2E₀),  E₀ = μb² / (4πK)</div>
+      <p>σ crítica: tornillo <span class="val num" id="vscS"></span>, borde <span class="val num" id="vscE"></span></p>
+      <p id="vreveal"></p></div>
+    <div class="card"><h2>4. Velocidades y forma de la figura</h2>
+      <div class="eq">v<sub>l</sub> = βΩc<sub>eq</sub>(1−e<sup>−σ</sup>),  v<sub>s</sub> = a(πJ<sub>s</sub>v<sub>l</sub>²/3)<sup>1/3</sup>,  v<sub>d</sub> = a v<sub>l</sub> Δg / γ</div>
+      <p>v<sub>l</sub> = <span class="val num" id="vvl"></span>, v<sub>s</sub> = <span class="val num" id="vvs"></span>, v<sub>d</sub> = <span class="val num" id="vvd"></span></p>
+      <p>Pendiente tan α = (v<sub>d</sub> − v<sub>s</sub>)/v<sub>l</sub> = <span class="val num" id="vta"></span></p></div>
+    <div class="card"><h2>5. Microscopio y conteo</h2>
+      <div class="eq">δ = 0.61 λ / NA,  ρ̂ = N<sub>obs</sub> / A<sub>campo</sub></div>
+      <p>Campo: <span class="val num" id="vD"></span>; resolución efectiva <span class="val num" id="vdel"></span></p>
+      <p>Tiempo característico de fusión t* ≈ 1/(4v<sub>l</sub>√ρ): <span class="val num" id="vts"></span></p></div>
+  </div>
+  <p class="hint" style="margin-top:14px">Constantes: a = 5.64 Å, b = a/√2, Ω = a³/4, altura de escalón a/2, μ = 14 GPa, ν = 0.25, T = 295 K, λ = 0.55 µm. Simplificaciones: figuras de pirámide cuadrada simétrica, velocidades constantes durante cada inmersión, sin difusión del reactivo.</p>
+</section>
+
+<script src="simulador.js"></script>
+</body>
+</html>
